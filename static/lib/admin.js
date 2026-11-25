@@ -23,7 +23,7 @@ export function init() {
         type: 'success',
         alert_id: 'sso-oidc-saved',
         title: 'Settings Saved',
-        message: 'If you changed the email claim, you will need to restart before it will be applied.',
+        message: 'The OpenID Connect strategy has been reloaded with the saved settings.',
         clickfn: function () {
           socket.emit('admin.reload');
         },

@@ -1,4 +1,4 @@
-import * as OAuth2Strategy from 'passport-oauth2'
+import OAuth2Strategy = require('passport-oauth2');
 
 export interface PassportOIDCSettings {
 	clientId: string;
@@ -11,7 +11,7 @@ export interface PassportOIDCSettings {
 }
 
 export class PassportOIDC extends OAuth2Strategy {
-	public name = "passport-oidc";
+	public name = 'passport-oidc';
 
 	constructor(private settings: PassportOIDCSettings, verifyFunction: OAuth2Strategy.VerifyFunctionWithRequest) {
 		super({
@@ -36,26 +36,44 @@ export class PassportOIDC extends OAuth2Strategy {
 	// }
 
 	userProfile(accessToken: string, done: (err?: (Error | null), profile?: any) => void): void {
+		let completed = false;
+		const complete = (err?: Error | null, profile?: any): void => {
+			if (completed) {
+				return;
+			}
+			completed = true;
+			done(err, profile);
+		};
+
 		if (!accessToken) {
-			done(new Error('Missing token, cannot call the userinfo endpoint without it.'));
+			complete(new Error('Missing access token; cannot request the userinfo endpoint.'));
+			return;
 		}
 
 		this._oauth2.useAuthorizationHeaderforGET(true);
 		this._oauth2.get(this.settings.userInfoEndpoint, accessToken, (err, body, res) => {
 			if (err) {
-				console.error(err);
-				return done(new Error(`Failed to get user info. Exception was previously logged.`));
+				const statusCode = typeof err.statusCode === 'number' ? err.statusCode : undefined;
+				complete(statusCode ?
+					new Error(`The userinfo endpoint returned HTTP ${statusCode}.`) :
+					new Error('Failed to request the userinfo endpoint.'));
+				return;
 			}
 
-			if (res.statusCode > 299 || res.statusCode < 200) {
-				return done(new Error(`Unexpected response from userInfo. [${res.statusCode}] [${body}]`))
+			if (!res) {
+				complete(new Error('The userinfo endpoint returned no response.'));
+				return;
+			}
+
+			if (!res.statusCode || res.statusCode < 200 || res.statusCode > 299) {
+				complete(new Error(`The userinfo endpoint returned HTTP ${res.statusCode || 'unknown'}.`));
+				return;
 			}
 
 			try {
-				done(null, JSON.parse(body as string));
-			} catch (e) {
-				console.error(e);
-				done(new Error(`Failed to parse the userinfo body. Exception was previously logged.`));
+				complete(null, JSON.parse(String(body)));
+			} catch (err) {
+				complete(new Error('The userinfo endpoint returned malformed JSON.'));
 			}
 		});
 	}

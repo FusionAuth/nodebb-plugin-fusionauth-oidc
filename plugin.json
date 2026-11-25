@@ -28,7 +28,7 @@
     },
     {
       "hook": "action:settings.set",
-      "method": "bindStrategy"
+      "method": "reloadStrategy"
     },
     {
       "hook": "filter:user.logout",

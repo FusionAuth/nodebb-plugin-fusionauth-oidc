@@ -1,91 +1,149 @@
 # NodeBB FusionAuth OpenID Connect
 
-This plugin is developed and supported by FusionAuth but it is intended to work with any OpenID Connect identity provider.
+This FusionAuth-supported plugin authenticates NodeBB users through FusionAuth or another OpenID Connect provider using the Authorization Code grant.
 
-If you find any issue or a missing feature, please open an issue.
+## Compatibility
 
-## Features
+Plugin 3.x supports NodeBB `>=4.16.9 <5.0.0`. NodeBB 3 is not supported by this release because the implementation uses NodeBB 4's Promise-based user, group, database, settings, and authentication plugin APIs. This NodeBB 4 port is therefore a breaking major release.
 
-* OpenID Connect Authentication
- * Authorization Code Grant
-* Hot reloading of the authentication strategy
- * The configuration with the exception of the `Email claim` can be loaded without restarting NodeBB.
+The supported and tested target is:
 
+- NodeBB 4.16.9
+- Node.js 26.13.1
+- MongoDB
 
-## Developing
+## Routes and callback
 
-1. Run `npm link` in this directory
-1. Go to your NodeBB directory and run `npm link nodebb-plugin-fusionauth-oidc`
-1. Run `./nodebb build`
-1. Run `./nodebb dev`
+The plugin registers these NodeBB routes:
 
+- Login: `/auth/fusionauth-oidc`
+- Callback: `/auth/fusionauth-oidc/callback`
+
+Include NodeBB's configured base path when registering the callback with the identity provider. For example:
+
+```text
+https://nodebb.example/community/forum/auth/fusionauth-oidc/callback
+```
+
+NodeBB generates and verifies OAuth state for these routes. The plugin does not disable state/CSRF validation.
 
 ## Installation
 
-1. Launch NodeBB
-1. Go to the admin portal
-1. Select `Extend > Plugins` from the menu
-1. Click `Find Plugins` from the sub-menu
-1. Search for `fusionauth-oidc`
-![Search](./readme-images/search.png)
-1. Click the `Install` button on the `nodebb-plugin-fusionauth-oidc` result
-1. Click `Installed` from the sub-menu
-1. Find the `nodebb-plugin-fusionauth-oidc` plugin and click `Activate`
-1. Rebuild and restart NodeBB
-1. Refresh the page to regenerate the menu
+1. Install and activate `nodebb-plugin-fusionauth-oidc` in the NodeBB admin panel.
+2. Rebuild and restart NodeBB after installing or upgrading the plugin.
+3. Open **Plugins > OpenID Connect**.
+4. Enter the client and endpoint settings described below and save.
 
+Saved settings reload the Passport strategy without requiring a NodeBB restart.
 
-## Configuring
+## Configuration
 
-To configure the OpenID Connect plugin, perform the following steps to navigate to the configuration panel.
+| Field | Required | Description |
+| --- | --- | --- |
+| Client Id | Yes | The OpenID Connect client identifier. |
+| Client Secret | Yes | The client secret used for the authorization-code token exchange. |
+| Discovery URL | No | Browser-accessible issuer base URL. The admin page appends `/.well-known/openid-configuration` and fills empty endpoint fields. |
+| Authorization endpoint | Yes | Browser-accessible authorization endpoint. |
+| Token endpoint | Yes | Token endpoint reachable from the NodeBB process or container. |
+| Userinfo endpoint | Yes | Userinfo endpoint reachable from the NodeBB process or container. |
+| Logout endpoint | No | Browser-accessible endpoint used after NodeBB logout. |
+| Email claim | Yes | Name of the userinfo claim containing the user's email address. Defaults to `email`. |
+| Roles claim | No | Name of a userinfo claim containing either one role string or an array of role strings. |
 
-1. Select `Plugins > OpenID Connect` from the menu
-1. You are now ready to configure the OpenID Connect plugin
+### Required userinfo claims
 
-You will need your Client Id, Client Secret and the endpoint URLs provided to you by your OpenID Connect identity provider.
+Every login requires:
 
-If your OpenID Connect identity provider supports discovery, then you only need to enter the Client Id, Client Secret and Discovery base URL. If this is not available to you or discovery is not successful, you may also enter each endpoint manually .
+- `sub`: a non-empty string that permanently identifies the identity-provider account.
+- The configured email claim: a non-empty string.
 
-Once you complete this configuration and save the form, you will need to restart NodeBB for the configuration to take effect.
+`preferred_username` is optional. When it is absent or invalid, the plugin derives the NodeBB username from the validated email address.
 
-![Plugin Settings](./readme-images/plugin-settings.png)
+If a roles claim is configured, its value may be a string or an array containing only strings. Malformed role values never grant administrator access.
 
-| Field                  | Description |
-|------------------------| ----------- |
-| Client Id              | The unique Client Id provided to you by your IdP.  |
-| Client Secret          | The client secret provided to you by your IdP.  In some cases this may not be provided to you if the IdP allows for non-confidential clients. |
-| Discovery URL          | When provided, this URL will be used to find the OpenID Connect discovery document. This URL will be appended with `.well-known/openid-configuration`. If this URL returns a JSON discovery document the remaining endpoints will be automatically resolved when you press the Save button. |
-| Authorization endpoint | The fully qualified URL to the Authorization endpoint. |
-| Token endpoint         | The fully qualified URL to the Token endpoint. |
-| Userinfo endpoint      | The fully qualified URL to the Userinfo endpoint. |
-| Logout endpoint        | The fully qualified URL of the OpenID Connect logout endpoint. If configured, the browser will be redirected to this URL when you click logout in NodeBB.  | 
-| Email claim            | The name of the claim found in the response from the Userinfo endpoint that identifies the user's email address. This is generally `email` and is the default value. |
-| Roles claim            | If present, on login we will check this claim for the value `"admin"` and if present, give the user access to the admin panel. The claim value can either be a string or array of strings. Anything else will be treated as the user having no roles. |
+## Account linking
 
-This plugin will work with any OpenID Connect identity provider. If you are using FusionAuth, the values needed for this configuration will be found in your Application OAuth configuration. For more information, review the [OAuth configuration](https://fusionauth.io/docs/v1/tech/core-concepts/applications#oauth) tab of the Application configuration in the FusionAuth documentation.
+Account resolution is deterministic:
 
-If your provider requires a callback url then use `https://<domain>/auth/fusionauth-oidc/callback`
+1. An existing provider `sub` mapping always resolves to the same NodeBB user.
+2. Otherwise, a matching NodeBB email address is linked to that existing user.
+3. Otherwise, one new NodeBB user is created.
+4. The provider subject mapping is persisted only after a NodeBB user has been resolved successfully.
 
-### Additional Configuration
+Repeated and concurrent login attempts for the same subject or email are serialized to avoid duplicate users. Deleting a linked NodeBB user removes the reverse subject mapping; deleting a user without a mapping is safe.
 
-If you want to skip the login page and always use the configured OpenID Connect identity provider for authentication you will need to disable Login Login and Local Registration.
+## Administrator role synchronization
 
-#### To disable Local Login:
-1. Select `Manage > Privileges` from the menu
-1. Uncheck the appropriate boxes under the `Local Login` column in the `Group Privileges` table
-![Local Login](./readme-images/logal-login.png)
+Leave **Roles claim** empty to leave NodeBB administrator membership unchanged.
 
-#### To disable Local Registration:
-1. Select `Settings > User` from the menu
-1. Scroll down to the `User Registration` section and set `Registration Type` to `No Registration`
-1. Click the Save icon
-![Local Registration](./readme-images/local-registration.png)
+When **Roles claim** is configured, each successful login synchronizes membership in NodeBB's `administrators` group:
 
-Once both Local Login and Local Registration have been disabled, the default login page will be skipped and the user will be automatically redirected to the OpenID Connect login page.
+- A valid role string equal to `admin`, or a valid role array containing `admin`, adds the user.
+- A valid claim without `admin`, a missing claim, or a malformed claim removes an existing administrator membership.
 
-#### Recovery
-If you need to login locally you can manually add the following parameter `/login?local=1` to your URL and you will be taken to the default login page.
+Group changes are awaited. A failed group update fails the login instead of reporting a false success.
 
-#### Developer Notes
+## Logout behavior
 
-If you make changes to the plugin you will need to rebuild and reload. You can do this manually or via the UI.
+NodeBB performs its normal local logout first. If **Logout endpoint** is configured, the plugin then redirects the browser to that endpoint and appends the configured `client_id` query parameter. If it is not configured, NodeBB's normal post-logout behavior is unchanged.
+
+## Local recovery login
+
+If external login is unavailable or local login is hidden, open:
+
+```text
+https://nodebb.example/community/forum/login?local=1
+```
+
+Replace the origin and base path with the configured NodeBB URL. This exposes NodeBB's local login form for recovery.
+
+## NodeBB 4 migration notes
+
+Plugin 3.x:
+
+- Uses `async`/`await` with NodeBB 4's Promise-based `User`, `Groups`, database, and `meta/settings` APIs.
+- Returns NodeBB 4's authentication strategy descriptor with state checking enabled.
+- Leaves session creation and `authenticationController.onSuccessfulLogin` to NodeBB core, preventing duplicate login/session handling.
+- Validates OIDC subject, email, username, and roles claims before account or group changes.
+- Treats userinfo network, response, status, and JSON failures as safe authentication errors without logging tokens or response bodies.
+
+NodeBB 3 compatibility is intentionally not declared or claimed because this implementation is not tested against NodeBB 3's callback-era APIs.
+
+## Local integration harness settings
+
+For the sibling `nodebb-fusionauth-upgrade-test` full profile, configure the plugin manually with separate browser and container endpoints:
+
+| Setting | Value |
+| --- | --- |
+| Client Id | `e9fdb985-9173-4e01-9d73-ac2d60d1dc8e` |
+| Client Secret | `local-test-client-secret-not-for-production` |
+| Discovery URL | Leave empty |
+| Authorization endpoint | `https://fusionauth.localhost:8443/oauth2/authorize` |
+| Token endpoint | `http://fusionauth:9011/oauth2/token` |
+| Userinfo endpoint | `http://fusionauth:9011/oauth2/userinfo` |
+| Logout endpoint | `https://fusionauth.localhost:8443/oauth2/logout` |
+| Email claim | `email` |
+| Roles claim | `roles` |
+
+Register this exact callback in the local FusionAuth application:
+
+```text
+https://nodebb.localhost:8443/community/forum/auth/fusionauth-oidc/callback
+```
+
+The authorization and logout endpoints are opened by the browser, while the token and userinfo endpoints are called from the NodeBB container.
+
+## Development
+
+```bash
+npm ci
+npm test
+npm run build
+npm run lint
+```
+
+To link a development checkout into NodeBB:
+
+1. Run `npm link` in this repository.
+2. Run `npm link nodebb-plugin-fusionauth-oidc` in the NodeBB directory.
+3. Rebuild and restart NodeBB.
